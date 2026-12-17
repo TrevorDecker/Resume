@@ -6,3 +6,7 @@
 *.fls
 *.fdb_latexmk
 *.toc
+
+# Local state & OS files
+.active_variant
+.DS_Store

@@ -3,6 +3,10 @@
 
 Usage:
     python3 generate_pdf.py
+    python3 generate_pdf.py --variant tlm
+    python3 generate_pdf.py --variant tpm
+    python3 generate_pdf.py --variant engineer
+    python3 generate_pdf.py --list-variants
     python3 generate_pdf.py --open
     python3 generate_pdf.py --serve
 """
@@ -24,7 +28,10 @@ import webbrowser
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent
+VARIANTS_DIR = REPO_ROOT / "variants"
 DEFAULT_SOURCE = "Trevor_Decker_Resume.tex"
+DEFAULT_VARIANT = "tlm"
+ACTIVE_VARIANT = REPO_ROOT / ".active_variant"
 MACTEX_BIN = Path("/Library/TeX/texbin")
 AUX_SUFFIXES = (
     ".aux",
@@ -35,6 +42,37 @@ AUX_SUFFIXES = (
     ".fdb_latexmk",
     ".toc",
 )
+
+
+def list_variants() -> list[str]:
+    if not VARIANTS_DIR.is_dir():
+        return []
+    return sorted(
+        entry.name
+        for entry in VARIANTS_DIR.iterdir()
+        if entry.is_dir() and not entry.name.startswith(".")
+    )
+
+
+def resolve_variant(requested: str | None) -> tuple[str, Path]:
+    available = list_variants()
+    if not available:
+        sys.exit(f"No variant directories found under {VARIANTS_DIR}")
+
+    if requested:
+        name = requested
+    elif ACTIVE_VARIANT.exists():
+        saved = ACTIVE_VARIANT.read_text().strip()
+        name = saved if saved in available else (DEFAULT_VARIANT if DEFAULT_VARIANT in available else available[0])
+    else:
+        name = DEFAULT_VARIANT if DEFAULT_VARIANT in available else available[0]
+
+    path = VARIANTS_DIR / name
+    if not path.is_dir():
+        sys.exit(f"Unknown variant {name!r}. Available: {', '.join(available)}")
+
+    ACTIVE_VARIANT.write_text(name + "\n")
+    return name, path
 
 
 def find_engine() -> list[str]:
@@ -120,23 +158,35 @@ def serve_pdf(pdf: Path, port: int) -> tuple[str, bool]:
 
 
 def generate_pdf(
-    source: Path, open_pdf: bool, keep_aux: bool, serve: bool, port: int
+    source: Path,
+    open_pdf: bool,
+    keep_aux: bool,
+    serve: bool,
+    port: int,
+    variant: str | None,
 ) -> Path:
     if not source.exists():
         sys.exit(f"Source file not found: {source}")
 
+    variant_name, variant_path = resolve_variant(variant)
     engine = find_engine()
     command = engine + [source.name]
     uses_latexmk = "latexmk" in engine[0]
     passes = 1 if uses_latexmk else 2  # two pdflatex passes for page refs
 
-    print(f"Compiling {source.name} with {Path(engine[0]).name}...")
+    env = os.environ.copy()
+    existing_texinputs = env.get("TEXINPUTS", "")
+    # Search variant dir first, then repo root, then default TeX paths (trailing sep).
+    env["TEXINPUTS"] = f"{variant_path}{os.pathsep}{REPO_ROOT}{os.pathsep}{existing_texinputs}"
+
+    print(f"Compiling {source.name} (variant: {variant_name}) with {Path(engine[0]).name}...")
     for pass_number in range(1, passes + 1):
         if passes > 1:
             print(f"  pass {pass_number}/{passes}")
         result = subprocess.run(
             command,
             cwd=source.parent,
+            env=env,
             capture_output=True,
             text=True,
         )
@@ -201,11 +251,25 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Keep LaTeX auxiliary files (.aux, .log, .out, ...).",
     )
+    parser.add_argument(
+        "--variant",
+        help="Variant folder under variants/ to compile (defaults to last used).",
+    )
+    parser.add_argument(
+        "--list-variants",
+        action="store_true",
+        help="List available resume variants and exit.",
+    )
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
+    if args.list_variants:
+        for name in list_variants():
+            print(name)
+        return
+
     source = Path(args.source)
     if not source.is_absolute():
         source = REPO_ROOT / source
@@ -215,6 +279,7 @@ def main() -> None:
         keep_aux=args.keep_aux,
         serve=args.serve,
         port=args.port,
+        variant=args.variant,
     )
 
 
