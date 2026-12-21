@@ -7,7 +7,6 @@
 *.fdb_latexmk
 *.toc
 
-# Local state, built variant PDFs & OS files
+# Local state & OS files
 .active_variant
 .DS_Store
-dist/

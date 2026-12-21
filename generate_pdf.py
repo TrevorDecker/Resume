@@ -235,6 +235,11 @@ def generate_pdf(
         output.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(pdf, output)
         target_pdf = output
+    else:
+        # Keep the checked-in per-variant PDF under dist/ in sync automatically.
+        dist_pdf = DIST_DIR / f"{source.stem}_{variant_name}.pdf"
+        dist_pdf.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(pdf, dist_pdf)
 
     pages = count_pdf_pages(target_pdf)
     if pages is not None:
