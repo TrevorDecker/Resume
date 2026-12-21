@@ -4,20 +4,24 @@ Tracks target companies, open roles, scoring, and which resume variant maps to e
 
 ## Files
 
+- [`groups.md`](./groups.md) — The 4 job groupings (`em`, `tlm`, `engineer`, `tpm`) and how each maps to its maintained resume.
 - [`scoring.md`](./scoring.md) — Hard filters, weighted 1–5 rubric, decision tiers, and variant mapping.
 - [`companies.csv`](./companies.csv) — Target company list with initial scores, best base variant, work mode, and status.
-- [`score.py`](./score.py) — Recalculates weighted scores/tiers and prints a ranked summary.
+- [`score.py`](./score.py) — Recalculates weighted scores/tiers and prints a ranked or grouped summary.
 
 ## Quick Commands
 
 ```bash
-# View full ranked table
-python3 jobs/score.py
+# View targets grouped by resume track (em, tlm, engineer, tpm)
+python3 jobs/score.py --by-group
 
-# Filter by tier, variant, or category
+# View full ranked table or filter by group / tier
+python3 jobs/score.py
+python3 jobs/score.py --group em
 python3 jobs/score.py --tier "Tier 1"
-python3 jobs/score.py --variant tlm
-python3 jobs/score.py --category "Robotics"
+
+# Rebuild PDFs for all job groups into dist/
+python3 generate_pdf.py --all
 
 # Recalculate and sort companies.csv after editing scores or weights
 python3 jobs/score.py --write

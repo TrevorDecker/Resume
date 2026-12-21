@@ -3,9 +3,11 @@
 
 Usage:
     python3 generate_pdf.py
+    python3 generate_pdf.py --variant em
     python3 generate_pdf.py --variant tlm
     python3 generate_pdf.py --variant tpm
     python3 generate_pdf.py --variant engineer
+    python3 generate_pdf.py --all
     python3 generate_pdf.py --list-variants
     python3 generate_pdf.py --open
     python3 generate_pdf.py --serve
@@ -16,6 +18,7 @@ from __future__ import annotations
 import argparse
 import http.server
 import os
+import re
 import shutil
 import socket
 import socketserver
@@ -29,6 +32,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent
 VARIANTS_DIR = REPO_ROOT / "variants"
+DIST_DIR = REPO_ROOT / "dist"
 DEFAULT_SOURCE = "Trevor_Decker_Resume.tex"
 DEFAULT_VARIANT = "tlm"
 ACTIVE_VARIANT = REPO_ROOT / ".active_variant"
@@ -54,7 +58,7 @@ def list_variants() -> list[str]:
     )
 
 
-def resolve_variant(requested: str | None) -> tuple[str, Path]:
+def resolve_variant(requested: str | None, *, persist: bool = True) -> tuple[str, Path]:
     available = list_variants()
     if not available:
         sys.exit(f"No variant directories found under {VARIANTS_DIR}")
@@ -71,7 +75,8 @@ def resolve_variant(requested: str | None) -> tuple[str, Path]:
     if not path.is_dir():
         sys.exit(f"Unknown variant {name!r}. Available: {', '.join(available)}")
 
-    ACTIVE_VARIANT.write_text(name + "\n")
+    if persist:
+        ACTIVE_VARIANT.write_text(name + "\n")
     return name, path
 
 
@@ -102,6 +107,26 @@ def clean_aux_files(source: Path) -> None:
         aux = Path(str(stem) + suffix)
         if aux.exists():
             aux.unlink()
+
+
+def count_pdf_pages(pdf: Path) -> int | None:
+    if shutil.which("pdfinfo"):
+        res = subprocess.run(["pdfinfo", str(pdf)], capture_output=True, text=True)
+        if res.returncode == 0:
+            match = re.search(r"^Pages:\s+(\d+)", res.stdout, re.MULTILINE)
+            if match:
+                return int(match.group(1))
+    if shutil.which("mdls"):
+        res = subprocess.run(
+            ["mdls", "-raw", "-name", "kMDItemNumberOfPages", str(pdf)],
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode == 0 and res.stdout.strip().isdigit():
+            return int(res.stdout.strip())
+    data = pdf.read_bytes()
+    counts = [int(m) for m in re.findall(rb"/Count\s+(\d+)", data)]
+    return max(counts) if counts else None
 
 
 def pdf_http_url(pdf: Path, port: int) -> str:
@@ -164,11 +189,14 @@ def generate_pdf(
     serve: bool,
     port: int,
     variant: str | None,
+    output: Path | None = None,
+    *,
+    persist_active: bool = True,
 ) -> Path:
     if not source.exists():
         sys.exit(f"Source file not found: {source}")
 
-    variant_name, variant_path = resolve_variant(variant)
+    variant_name, variant_path = resolve_variant(variant, persist=persist_active)
     engine = find_engine()
     command = engine + [source.name]
     uses_latexmk = "latexmk" in engine[0]
@@ -202,16 +230,27 @@ def generate_pdf(
     if not keep_aux:
         clean_aux_files(source)
 
-    print(f"Wrote {pdf}")
+    target_pdf = pdf
+    if output is not None:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(pdf, output)
+        target_pdf = output
 
-    url = pdf.resolve().as_uri()
+    pages = count_pdf_pages(target_pdf)
+    if pages is not None:
+        page_note = f" ({pages} pages)" + (" [WARNING: >2 pages!]" if pages > 2 else "")
+    else:
+        page_note = ""
+    print(f"Wrote {target_pdf}{page_note}")
+
+    url = target_pdf.resolve().as_uri()
     if serve:
-        url, started_server = serve_pdf(pdf, port)
+        url, started_server = serve_pdf(target_pdf, port)
         print(f"View in browser: {url}")
         webbrowser.open(url)
         if not started_server:
             print("Using the server already running on that port.")
-            return pdf
+            return target_pdf
         print("Press Ctrl+C to stop the local server.")
         try:
             threading.Event().wait()
@@ -220,7 +259,43 @@ def generate_pdf(
     elif open_pdf:
         webbrowser.open(url)
 
-    return pdf
+    return target_pdf
+
+
+def build_all_variants(source: Path, keep_aux: bool) -> list[Path]:
+    variants = list_variants()
+    if not variants:
+        sys.exit(f"No variant directories found under {VARIANTS_DIR}")
+
+    active = ACTIVE_VARIANT.read_text().strip() if ACTIVE_VARIANT.exists() else DEFAULT_VARIANT
+    outputs: list[Path] = []
+    for name in variants:
+        out_path = DIST_DIR / f"{source.stem}_{name}.pdf"
+        outputs.append(
+            generate_pdf(
+                source=source,
+                open_pdf=False,
+                keep_aux=keep_aux,
+                serve=False,
+                port=8765,
+                variant=name,
+                output=out_path,
+                persist_active=False,
+            )
+        )
+
+    # Leave the root PDF matching the active variant.
+    if active in variants:
+        generate_pdf(
+            source=source,
+            open_pdf=False,
+            keep_aux=keep_aux,
+            serve=False,
+            port=8765,
+            variant=active,
+            persist_active=False,
+        )
+    return outputs
 
 
 def parse_args() -> argparse.Namespace:
@@ -256,6 +331,16 @@ def parse_args() -> argparse.Namespace:
         help="Variant folder under variants/ to compile (defaults to last used).",
     )
     parser.add_argument(
+        "--output",
+        type=Path,
+        help="Optional path to copy the compiled PDF to (e.g. dist/Trevor_Decker_Resume_em.pdf).",
+    )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Compile every variant under variants/ into dist/Trevor_Decker_Resume_<variant>.pdf.",
+    )
+    parser.add_argument(
         "--list-variants",
         action="store_true",
         help="List available resume variants and exit.",
@@ -273,6 +358,11 @@ def main() -> None:
     source = Path(args.source)
     if not source.is_absolute():
         source = REPO_ROOT / source
+
+    if args.all:
+        build_all_variants(source=source, keep_aux=args.keep_aux)
+        return
+
     generate_pdf(
         source=source,
         open_pdf=args.open,
@@ -280,6 +370,7 @@ def main() -> None:
         serve=args.serve,
         port=args.port,
         variant=args.variant,
+        output=args.output,
     )
 
 

@@ -3,8 +3,9 @@
 
 Usage:
     python3 jobs/score.py
+    python3 jobs/score.py --by-group
+    python3 jobs/score.py --group em
     python3 jobs/score.py --tier "Tier 1"
-    python3 jobs/score.py --variant tlm
     python3 jobs/score.py --category "Big Tech"
     python3 jobs/score.py --write
 """
@@ -26,6 +27,13 @@ WEIGHTS: dict[str, float] = {
     "domain_fit": 0.10,
     "company_trajectory": 0.10,
     "lifestyle_fit": 0.10,
+}
+
+GROUP_LABELS: dict[str, str] = {
+    "em": "Engineering Manager / Director (variants/em/)",
+    "tlm": "Technical Lead Manager (variants/tlm/)",
+    "engineer": "Staff+ Infrastructure & AI DevEx Engineer (variants/engineer/)",
+    "tpm": "Staff / Principal Release TPM (variants/tpm/)",
 }
 
 
@@ -79,8 +87,8 @@ def print_table(rows: list[dict[str, str]]) -> None:
         return
 
     header = (
-        f"{'Score':>5}  {'Tier':<6}  {'Est TC':<12}  {'Variant':<8}  "
-        f"{'Company':<25}  {'Target Level':<24}  {'Work Mode'}"
+        f"{'Score':>5}  {'Tier':<6}  {'Est TC':<12}  {'Group':<8}  "
+        f"{'Company':<25}  {'Target Level':<28}  {'Work Mode'}"
     )
     print(header)
     print("-" * len(header))
@@ -91,16 +99,38 @@ def print_table(rows: list[dict[str, str]]) -> None:
             f"{r['est_tc_range']:<12}  "
             f"{r['best_variant']:<8}  "
             f"{r['company']:<25}  "
-            f"{r['target_level']:<24}  "
+            f"{r['target_level']:<28}  "
             f"{r['work_mode']}"
         )
+
+
+def print_by_group(rows: list[dict[str, str]]) -> None:
+    groups = list(GROUP_LABELS.keys())
+    extra = sorted({r["best_variant"] for r in rows} - set(groups))
+    for group in groups + extra:
+        group_rows = [r for r in rows if r["best_variant"].lower() == group.lower()]
+        if not group_rows:
+            continue
+        label = GROUP_LABELS.get(group, f"{group} (variants/{group}/)")
+        print(f"\n=== {label} [{len(group_rows)} targets] ===")
+        print_table(group_rows)
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Score and rank target companies/jobs.")
     parser.add_argument("--csv", type=Path, default=DEFAULT_CSV, help="Path to companies CSV.")
     parser.add_argument("--tier", help='Filter by tier (e.g. "Tier 1").')
-    parser.add_argument("--variant", help="Filter by best_variant (tlm, tpm, engineer).")
+    parser.add_argument(
+        "--group",
+        "--variant",
+        dest="group",
+        help="Filter by job group / resume variant (em, tlm, engineer, tpm).",
+    )
+    parser.add_argument(
+        "--by-group",
+        action="store_true",
+        help="Display targets grouped by resume track (em, tlm, engineer, tpm).",
+    )
     parser.add_argument("--category", help="Filter by category substring (case-insensitive).")
     parser.add_argument("--status", help="Filter by status.")
     parser.add_argument(
@@ -124,14 +154,17 @@ def main() -> None:
     filtered = rows
     if args.tier:
         filtered = [r for r in filtered if r["tier"].lower() == args.tier.lower()]
-    if args.variant:
-        filtered = [r for r in filtered if r["best_variant"].lower() == args.variant.lower()]
+    if args.group:
+        filtered = [r for r in filtered if r["best_variant"].lower() == args.group.lower()]
     if args.category:
         filtered = [r for r in filtered if args.category.lower() in r["category"].lower()]
     if args.status:
         filtered = [r for r in filtered if r["status"].lower() == args.status.lower()]
 
-    print_table(filtered)
+    if args.by_group:
+        print_by_group(filtered)
+    else:
+        print_table(filtered)
 
 
 if __name__ == "__main__":
